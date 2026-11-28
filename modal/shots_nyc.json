@@ -1,0 +1,10 @@
+{
+ "title": "NYC run 20s - Modal Wan2.2 TI2V-5B",
+ "heroine": "athletic woman about 25, tanned, long dark braid, brown eyes, determined look, black sports crop top, tight grey shorts, white sneakers, fitness band",
+ "shots": [
+  {"id": "n01", "seed": 777, "prompt": "First-person POV running through a gritty Brooklyn alley at dawn, two huge scarred stray pit bull type dogs burst from behind dumpsters and charge, chain-link fence ahead, handheld shaky camera, the runner is an athletic woman with a long dark braid in a black sports crop top, photorealistic, cinematic, 35mm, natural light, slight film grain."},
+  {"id": "n02", "seed": 777, "prompt": "Low-angle side shot, athletic woman about 25 with a long dark braid in a black sports crop top, tight grey shorts and white sneakers vaults over a chain-link fence, slow motion, two huge stray dogs slam into the fence behind her, the fence bends, camera orbits around her landing, photorealistic action, dawn light, 35mm, slight film grain."},
+  {"id": "n03", "seed": 777, "prompt": "Dark narrow passageway, flickering light, cold blue horror tone like a slasher film, hooded homeless attacker with a knife swings wide slashes, the blade cutting through the air, athletic woman with a long dark braid in a black sports crop top and tight grey shorts dodges and ducks each strike, camera from corner angle then whip-pans over her shoulder, she sprints toward bright exit, photorealistic, 35mm, film grain."},
+  {"id": "n04", "seed": 777, "prompt": "Woman bursts out onto a Manhattan intersection, three masked robbers with pistols and a rifle fleeing a bank, muzzle flashes, shattered glass, panicked pedestrians, athletic woman with a long dark braid in a black sports crop top and tight grey shorts runs toward a bridge ramp, camera swings in front of her, massive semi truck with trailer barrels straight at her, headlights flare, photorealistic blockbuster action, 35mm."}
+ ]
+}
