@@ -252,3 +252,28 @@ python -m pytest -q tests/test_longscene.py tests/test_longscene_workflow.py tes
 python tests/e2e_longscene.py     # 36 кадров, оба режима (actions и coze), шаги workflow, настоящий ffmpeg, фейковые Pollinations/GitHub, итог 180.0 с
 actionlint .github/workflows/long-scene.yml
 ```
+
+## AI-стадия через Modal (вместо Pollinations)
+
+Pollinations из AI-стадии убран: модерация (fal.ai) резала сцены, баланс $0. Генерация идёт на Modal:
+
+1. **Blender** — `blender_scripts/nyc_layout.py` строит сет (улицы NYC, забор, тоннель, банк, грузовик, Манхэттенский мост),
+   ставит камеры и анимирует блокинг (собаки, прыжок через забор, взмахи ножом, стрельба, грузовик) и рендерит
+   на каждый шот mist/depth-проход (ближнее = белое) + превью workbench.
+2. **Modal** — `modal/wan_video.py::vace` (Wan2.1-VACE-14B + lightx2v LoRA, 8 шагов, H100, жёсткий timeout)
+   превращает depth-видео Blender в фотореализм, повторяя камеру и движение; `--ref` держит одну и ту же героиню.
+   Веса один раз: `modal run modal/wan_video.py::download_vace` (CPU, в Volume `wan-weights`, bf16).
+3. **Звук** — MMAudio рабочей группы (`montage_gen_audio`, `gf_mmaudio.py`) по каждому клипу.
+4. **FFmpeg** — склейка жёсткими склейками + звук.
+
+Всё одной командой (каждая стадия пропускается, если её результат уже есть):
+
+```
+python -m longscene.modal_stage --shots modal/shots_blender_nyc.json --work %TEMP%\nyc_blender ^
+  --blender "C:\Program Files\Blender Foundation\Blender 4.2\blender.exe" --modal D:\Tools\modal-venv\Scripts\modal.exe ^
+  --ref heroine_ref.png --mmaudio-python D:\Wan2GP\venv\Scripts\python.exe ^
+  --mmaudio-script D:\BionicSkills\genesis-flux\scripts\gf_mmaudio.py --out %TEMP%\nyc_run_blender.mp4
+```
+
+Стоимость: 5 шотов × 4 с (832×480, 16 fps) ≈ 45 с H100 на шот + ~30-60 с загрузка ≈ $0.3 за прогон.
+Ключей в коде нет: Modal берёт токен из `~/.modal.toml`.

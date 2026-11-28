@@ -1,0 +1,45 @@
+{
+  "title": "NYC run - Blender-guided (20 s, 5 x 4 s)",
+  "fps": 16,
+  "frames": 65,
+  "control": "blender mist/depth pass (near = white), blender_scripts/nyc_layout.py",
+  "reference": "heroine char_ref.png (athletic young woman, long brown braid, black tank top, olive cargo pants, combat boots)",
+  "style": "real live-action footage shot on ARRI Alexa, photorealistic, real people with natural skin and real clothing fabric, real New York brick and stone buildings with windows and fire escapes, overcast dusk, wet asphalt reflections, cinematic color grade, 35mm film grain, motion blur",
+  "shots": [
+    {
+      "id": "s1",
+      "seed": 101,
+      "ref": false,
+      "control_strength": 0.55,
+      "prompt": "first-person POV running down a narrow gritty Brooklyn street, two huge muscular dark brown brindle pit bull dogs with scarred faces and cropped ears fight each other, snarling, biting, rearing up, then both turn and charge straight at the camera with open jaws and bared teeth, drool, handheld shaky camera, red brick buildings with black iron fire escapes, a yellow taxi parked down the street"
+    },
+    {
+      "id": "s2",
+      "seed": 202,
+      "ref": true,
+      "control_strength": 0.7,
+      "prompt": "athletic young woman with a long brown braid, black tank top, olive cargo pants and combat boots sprints toward a tall chain-link fence on a New York street, grabs the top and vaults over it in one fluid parkour move, lands on the near side in a crouch and keeps running past the camera, low angle action shot"
+    },
+    {
+      "id": "s3",
+      "seed": 303,
+      "ref": true,
+      "control_strength": 0.65,
+      "prompt": "dark graffiti-covered concrete pedestrian underpass in New York, on the LEFT an athletic young woman with a long brown braid, black tank top and olive cargo pants ducks and dodges, on the RIGHT a hooded homeless man in a torn dark hoodie wearing a white ghost-face Scream mask slashes wide arcs with a long kitchen knife at her, she ducks under every swing then slips past him and sprints away down the tunnel, horror thriller lighting, flickering fluorescent tubes"
+    },
+    {
+      "id": "s4",
+      "seed": 404,
+      "ref": true,
+      "control_strength": 0.65,
+      "prompt": "Manhattan intersection in front of a neoclassical bank with stone columns, three robbers in black clothes and black balaclavas fire assault rifles and pistols, bright muzzle flashes, shattered glass flying from the bank windows, panicked pedestrians in coats running and screaming, in the foreground an athletic young woman with a long brown braid, black tank top and olive cargo pants sprints across the street, yellow taxis"
+    },
+    {
+      "id": "s5",
+      "seed": 505,
+      "ref": true,
+      "control_strength": 0.65,
+      "prompt": "an athletic young woman with a long brown braid, black tank top and olive cargo pants runs toward the camera down a New York street with the blue steel Manhattan Bridge towers at the end, a huge chrome semi truck with a long trailer speeds right at her with headlights blazing, she dives sideways out of its path and rolls on the wet asphalt as the truck roars past and fills the frame, low angle"
+    }
+  ]
+}
