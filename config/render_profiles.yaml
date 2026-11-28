@@ -1,0 +1,38 @@
+# Профили рендера. Выбираются input'ом render_profile в workflow (--profile в render.py).
+# width/height  — разрешение Blender-рендера (и итогового кадра: прокси приводит результат к этому размеру)
+# engine        — CYCLES (CPU, работает на GitHub Actions) | BLENDER_WORKBENCH (очень быстро, без GPU)
+#                 EEVEE на раннерах без GPU нестабилен — не используйте.
+# samples       — сэмплы Cycles
+# model         — модель Pollinations для /v1/images/edits (проверено по https://gen.pollinations.ai/image/models,
+#                 у модели есть input_modalities: image)
+# quality       — необязательно, только для GPT Image-моделей (low|medium|high)
+# fps           — кадров в секунду для video.mp4
+profiles:
+  fast:
+    width: 512
+    height: 512
+    engine: CYCLES
+    samples: 16
+    model: black-forest-labs/flux.2-klein-4b
+    fps: 12
+  quality:
+    width: 1024
+    height: 1024
+    engine: CYCLES
+    samples: 64
+    model: black-forest-labs/flux.1-kontext-pro
+    fps: 24
+  ultra:
+    width: 1536
+    height: 1536
+    engine: CYCLES
+    samples: 128
+    model: black-forest-labs/flux.2-pro
+    fps: 24
+  animation:
+    width: 512
+    height: 512
+    engine: CYCLES
+    samples: 24
+    model: black-forest-labs/flux.2-klein-4b
+    fps: 12

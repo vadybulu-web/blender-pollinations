@@ -1,0 +1,25 @@
+# Пресеты стилизации для продуктовых рендеров. Выбираются --product <ключ> в render.py
+# (input product в workflow). Итоговый промпт = prefix + prompt + suffix.
+# Pollinations edits не имеет отдельного negative_prompt, поэтому он добавляется в текст как "Avoid: ...".
+default:
+  prompt_prefix: ""
+  prompt_suffix: ""
+  negative_prompt: "blurry, distorted geometry, extra objects, text, watermark"
+
+products:
+  photoreal:
+    prompt_prefix: "Photorealistic studio product photo, "
+    prompt_suffix: ", soft studio lighting, sharp focus, keep the exact shape, composition and camera angle of the input image"
+    negative_prompt: "cartoon, blurry, deformed, text, watermark"
+  anime:
+    prompt_prefix: "Anime style illustration, "
+    prompt_suffix: ", clean line art, vibrant colors, keep the exact composition of the input image"
+    negative_prompt: "photo, blurry, deformed, text"
+  oil_painting:
+    prompt_prefix: "Oil painting, "
+    prompt_suffix: ", visible brush strokes, rich colors, keep the exact composition of the input image"
+    negative_prompt: "photo, blurry, text, watermark"
+  stained_glass:
+    prompt_prefix: "Stained glass artwork, "
+    prompt_suffix: ", bold leading lines, luminous colors, keep the exact composition of the input image"
+    negative_prompt: "photo, blurry, text"

@@ -1,0 +1,20 @@
+# Локальный запуск прокси (для отладки вне GitHub Actions):
+#   export POLLINATIONS_API_KEY=...   (ключ не хранится в файлах)
+#   docker compose up --build
+services:
+  pollinations-proxy:
+    build: .
+    ports:
+      - "127.0.0.1:7860:7860"
+    environment:
+      POLLINATIONS_API_KEY: ${POLLINATIONS_API_KEY:?set POLLINATIONS_API_KEY in your shell or .env}
+      POLLINATIONS_MODEL: ${POLLINATIONS_MODEL:-black-forest-labs/flux.1-kontext-pro}
+      WORKERS: "1"
+      CACHE_TTL_HOURS: "24"
+      CACHE_MAX_SIZE_MB: "2048"
+    volumes:
+      - proxy-cache:/app/cache
+    restart: unless-stopped
+
+volumes:
+  proxy-cache:

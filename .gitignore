@@ -1,0 +1,8 @@
+.env
+output/
+work/
+proxy.log
+__pycache__/
+*.pyc
+pollinations_proxy/cache/
+*.blend1

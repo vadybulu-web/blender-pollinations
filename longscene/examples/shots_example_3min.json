@@ -1,0 +1,389 @@
+{
+  "version": 1,
+  "title": "Mira and the Old Lamp (example, 3 min)",
+  "style": "hand-painted 2D animation, soft watercolor textures, warm cinematic light, Studio Ghibli inspired, consistent character design",
+  "negative": "text, watermark, logo, photorealism, extra fingers, deformed hands, different character design",
+  "settings": {
+    "width": 832,
+    "height": 480,
+    "fps": 24,
+    "seed": 42,
+    "keyframe_model": "black-forest-labs/flux.2-klein-4b",
+    "video_model": "alibaba/wan-2.2-fast",
+    "max_refs": 6
+  },
+  "character_sheet": [
+    {
+      "id": "mira",
+      "ref": "refs/mira.png",
+      "description": "Mira, 20-year-old woman, short dark-brown hair, round face, freckles, bright yellow raincoat, brown boots"
+    }
+  ],
+  "style_refs": [
+    "refs/style.png"
+  ],
+  "shots": [
+    {
+      "id": "s01",
+      "scene": "dawn",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "wide establishing shot of a small fishing village and a tall white lighthouse on a cliff at sunrise, mist over the sea",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s02",
+      "scene": "dawn",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira, a young lighthouse keeper in a yellow raincoat, stands at the lighthouse door and looks at the sea",
+      "prompt": "she turns her head, takes a deep breath and steps out onto the cliff path, coat moving in the wind",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s03",
+      "scene": "dawn",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "close-up of old brass lighthouse door handle covered in dew",
+      "motion": "pan_right",
+      "transition": "cut"
+    },
+    {
+      "id": "s04",
+      "scene": "dawn",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira walking down a winding cliff path with a small lantern",
+      "prompt": "she walks along the path swinging the lantern, hair and coat moving in the sea breeze",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s05",
+      "scene": "dawn",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "fishing boats tied at the wooden pier, calm water reflecting orange sky",
+      "motion": "pan_left",
+      "transition": "cut"
+    },
+    {
+      "id": "s06",
+      "scene": "dawn",
+      "mode": "still",
+      "duration": 5,
+      "keyframe_prompt": "Mira arrives at the pier and greets an old fisherman, medium shot",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s07",
+      "scene": "harbor",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "busy harbor market stalls with fish crates and colorful awnings, morning light",
+      "motion": "zoom_out",
+      "transition": "cut"
+    },
+    {
+      "id": "s08",
+      "scene": "harbor",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira buys bread from a baker at a market stall, friendly smiles",
+      "prompt": "the baker hands her a loaf wrapped in paper, Mira smiles and nods, small natural gestures",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s09",
+      "scene": "harbor",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "seagulls on a wooden rail above the water",
+      "motion": "pan_right",
+      "transition": "cut"
+    },
+    {
+      "id": "s10",
+      "scene": "harbor",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira and the old fisherman Tomas load a crate onto a small boat",
+      "prompt": "they lift the crate together and set it on the boat, the boat rocks gently",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s11",
+      "scene": "harbor",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "rope coiled on the deck, close-up with soft focus background",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s12",
+      "scene": "harbor",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "the small boat leaves the pier, wide shot from the shore",
+      "motion": "pan_left",
+      "transition": "cut"
+    },
+    {
+      "id": "s13",
+      "scene": "sea",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "open sea with small waves and a distant island with a ruined tower, bright sky",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s14",
+      "scene": "sea",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira at the bow of the boat holding the rope, wind in her hair",
+      "prompt": "she leans forward, the boat cuts through waves, spray and wind move her hair and coat",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s15",
+      "scene": "sea",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "Tomas steering the boat, weathered face in profile",
+      "motion": "pan_right",
+      "transition": "cut"
+    },
+    {
+      "id": "s16",
+      "scene": "sea",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira spots something shiny in the water and points",
+      "prompt": "she raises her arm and points at the water, Tomas turns to look, gentle boat motion",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s17",
+      "scene": "sea",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "a glowing glass bottle floating between the waves, close-up",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s18",
+      "scene": "sea",
+      "mode": "still",
+      "duration": 5,
+      "keyframe_prompt": "the boat slowing down next to the bottle, top-down view",
+      "transition": "cut"
+    },
+    {
+      "id": "s19",
+      "scene": "island",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "ruined stone tower on a green island, clouds moving, low sun",
+      "motion": "zoom_out",
+      "transition": "cut"
+    },
+    {
+      "id": "s20",
+      "scene": "island",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira climbs the stone steps of the tower holding the glowing bottle",
+      "prompt": "she climbs up the steps one by one, the bottle glows softly in her hand",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s21",
+      "scene": "island",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "old carved symbols on a mossy stone wall, close-up",
+      "motion": "pan_left",
+      "transition": "cut"
+    },
+    {
+      "id": "s22",
+      "scene": "island",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira opens a rusty iron door inside the tower",
+      "prompt": "she pushes the heavy door, it swings open slowly and light spills out",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s23",
+      "scene": "island",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "dusty round room with a spiral staircase and a beam of light",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s24",
+      "scene": "island",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "a big dusty lens of an old lighthouse lamp in the center of the room",
+      "motion": "pan_right",
+      "transition": "cut"
+    },
+    {
+      "id": "s25",
+      "scene": "lamp",
+      "mode": "still",
+      "duration": 5,
+      "keyframe_prompt": "Mira kneeling next to the old lamp, opening the bottle, interior of the tower",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s26",
+      "scene": "lamp",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira pours the glowing liquid into the lamp mechanism",
+      "prompt": "she carefully tilts the bottle, the glowing liquid flows into the lamp, her face lit by the glow",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s27",
+      "scene": "lamp",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "the lamp mechanism starting to glow, close-up of brass gears",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s28",
+      "scene": "lamp",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira steps back as the whole lamp ignites with warm golden light",
+      "prompt": "she steps back with wide eyes, golden light grows and fills the room",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s29",
+      "scene": "lamp",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "beam of golden light shooting from the tower into the evening sky, wide shot",
+      "motion": "zoom_out",
+      "transition": "cut"
+    },
+    {
+      "id": "s30",
+      "scene": "lamp",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "Tomas below on the boat looking up at the tower with amazement",
+      "motion": "pan_left",
+      "transition": "cut"
+    },
+    {
+      "id": "s31",
+      "scene": "return",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "the island tower glowing like a second lighthouse across the dark blue sea",
+      "motion": "zoom_in",
+      "transition": "cut"
+    },
+    {
+      "id": "s32",
+      "scene": "return",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira and Tomas rowing back, silhouettes against a glowing sky",
+      "prompt": "they row in rhythm, oars dipping into the water, the glow reflects on the waves",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s33",
+      "scene": "return",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "both lighthouses shining on the horizon, long exposure feeling",
+      "motion": "pan_right",
+      "transition": "cut"
+    },
+    {
+      "id": "s34",
+      "scene": "return",
+      "mode": "ai_video",
+      "duration": 5,
+      "keyframe_prompt": "Mira at home window sill with a cup of tea looking at the lights",
+      "prompt": "she lifts the cup, takes a sip and smiles softly at the lights outside the window",
+      "character_refs": [
+        "mira"
+      ],
+      "transition": "cut"
+    },
+    {
+      "id": "s35",
+      "scene": "return",
+      "mode": "kenburns",
+      "duration": 5,
+      "keyframe_prompt": "starry night sky over the village with two beams of light",
+      "motion": "zoom_out",
+      "transition": "cut"
+    },
+    {
+      "id": "s36",
+      "scene": "return",
+      "mode": "still",
+      "duration": 5,
+      "keyframe_prompt": "final wide shot of the village at night, cozy lit windows, the title card feeling",
+      "transition": "cut"
+    }
+  ]
+}

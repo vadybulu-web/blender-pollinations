@@ -1,0 +1,341 @@
+name: Blender AI Render
+
+# Запуск ТОЛЬКО вручную / через GitHub REST API (так его вызывает «Рабочая группа» в Coze):
+#   POST /repos/{owner}/{repo}/actions/workflows/blender-ai-render.yml/dispatches
+# Триггера push нет: рендер не стартует сам по себе при каждом коммите.
+
+run-name: "Render ${{ inputs.request_id || github.run_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "ID запроса (Coze использует его, чтобы найти свой запуск; только A-Za-z0-9._-)"
+        required: false
+        default: ""
+        type: string
+      scenes_repo:
+        description: "Приватный репозиторий со сценами, owner/blender-scenes (пусто = сцена из этого репо / demo)"
+        required: false
+        default: ""
+        type: string
+      scenes_ref:
+        description: "Ветка приватного репозитория"
+        required: false
+        default: "main"
+        type: string
+      scene_file:
+        description: "Путь к .blend внутри репозитория сцен, либо 'demo' — сгенерировать тестовую сцену"
+        required: false
+        default: "demo"
+        type: string
+      render_profile:
+        description: "Профиль рендера (config/render_profiles.yaml)"
+        required: true
+        default: "fast"
+        type: choice
+        options:
+          - fast
+          - quality
+          - ultra
+          - animation
+      product:
+        description: "Пресет стиля из config/product_config.yaml (пусто = без пресета)"
+        required: false
+        default: ""
+        type: string
+      prompt:
+        description: "Промпт стилизации"
+        required: false
+        default: "beautiful scene"
+        type: string
+      negative_prompt:
+        description: "Что исключить (добавляется в промпт как 'Avoid: ...')"
+        required: false
+        default: ""
+        type: string
+      frame_start:
+        description: "Первый кадр"
+        required: false
+        default: 1
+        type: number
+      frame_end:
+        description: "Последний кадр"
+        required: false
+        default: 1
+        type: number
+      seed:
+        description: "Seed стилизации (один на все кадры)"
+        required: false
+        default: 42
+        type: number
+      model:
+        description: "Модель Pollinations (пусто = из профиля)"
+        required: false
+        default: ""
+        type: string
+      fps:
+        description: "FPS видео (0 = из профиля)"
+        required: false
+        default: 0
+        type: number
+      stylize:
+        description: "Стилизовать кадры через Pollinations (false = только Blender-рендер)"
+        required: false
+        default: true
+        type: boolean
+      push_results:
+        description: "Закоммитить результат в приватный репозиторий (results/<request_id>/)"
+        required: false
+        default: false
+        type: boolean
+      upload_artifact:
+        description: "Загрузить артефакт. ВНИМАНИЕ: в ПУБЛИЧНОМ репозитории артефакты может скачать любой"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+  BLENDER_VERSION: "4.2.23"
+  BLENDER_SERIES: "4.2"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code repository
+        uses: actions/checkout@v4
+
+      # Все входные значения передаются через env, а не подставляются в shell-текст (защита от инъекций).
+      - name: Validate inputs
+        env:
+          REQUEST_ID_IN: ${{ inputs.request_id }}
+          SCENES_REPO: ${{ inputs.scenes_repo }}
+          SCENES_REF: ${{ inputs.scenes_ref }}
+          SCENE_FILE: ${{ inputs.scene_file }}
+          FRAME_START: ${{ inputs.frame_start }}
+          FRAME_END: ${{ inputs.frame_end }}
+          STYLIZE: ${{ inputs.stylize }}
+          PUSH_RESULTS: ${{ inputs.push_results }}
+          HAS_SCENES_TOKEN: ${{ secrets.SCENES_REPO_TOKEN != '' }}
+          HAS_POLL_KEY: ${{ secrets.POLLINATIONS_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          req="${REQUEST_ID_IN:-$GITHUB_RUN_ID}"
+          [[ "$req" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "::error::request_id must match [A-Za-z0-9._-]{1,64}"; exit 1; }
+          echo "REQUEST_ID=$req" >> "$GITHUB_ENV"
+
+          if [[ -n "$SCENES_REPO" ]]; then
+            [[ "$SCENES_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::scenes_repo must be owner/name"; exit 1; }
+            [[ "$HAS_SCENES_TOKEN" == "true" ]] || { echo "::error::secret SCENES_REPO_TOKEN is not set (needed for scenes_repo)"; exit 1; }
+          fi
+          if [[ "$PUSH_RESULTS" == "true" && -z "$SCENES_REPO" ]]; then
+            echo "::error::push_results=true requires scenes_repo"; exit 1
+          fi
+          if [[ "$SCENE_FILE" != "demo" ]]; then
+            if [[ "$SCENE_FILE" == /* || "$SCENE_FILE" == *..* || "$SCENE_FILE" != *.blend ]]; then
+              echo "::error::scene_file must be a relative path to a .blend inside the repo (no '..')"; exit 1
+            fi
+          fi
+          [[ "$FRAME_START" =~ ^[0-9]+$ && "$FRAME_END" =~ ^[0-9]+$ ]] || { echo "::error::frame_start/frame_end must be integers"; exit 1; }
+          (( FRAME_END >= FRAME_START )) || { echo "::error::frame_end < frame_start"; exit 1; }
+          if [[ "$STYLIZE" == "true" && "$HAS_POLL_KEY" != "true" ]]; then
+            echo "::error::secret POLLINATIONS_API_KEY is not set (or run with stylize=false)"; exit 1
+          fi
+
+      - name: Checkout PRIVATE scenes repository
+        if: ${{ inputs.scenes_repo != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.scenes_repo }}
+          ref: ${{ inputs.scenes_ref }}
+          token: ${{ secrets.SCENES_REPO_TOKEN }}
+          path: scenes
+          persist-credentials: ${{ inputs.push_results }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pollinations_proxy/requirements.txt
+
+      - name: Install Python dependencies (proxy)
+        run: pip install -r pollinations_proxy/requirements.txt
+
+      - name: Install FFmpeg and libraries for headless Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libxi6 libxxf86vm1 libxfixes3 \
+            libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libxext6
+          ffmpeg -version | head -n 1
+
+      - name: Cache Blender
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
+
+      - name: Download Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          url="https://download.blender.org/release/Blender${BLENDER_SERIES}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          mkdir -p "$HOME/blender"
+          curl -fsSL --retry 3 "$url" | tar -xJ -C "$HOME/blender" --strip-components=1
+
+      - name: Add Blender to PATH
+        run: |
+          echo "$HOME/blender" >> "$GITHUB_PATH"
+          "$HOME/blender/blender" --version | head -n 1
+
+      # Dream Textures в CI НЕ используется (опционально, локально: blender_scripts/install_dream_textures.py).
+
+      - name: Prepare scene
+        env:
+          SCENE_FILE: ${{ inputs.scene_file }}
+          SCENES_REPO: ${{ inputs.scenes_repo }}
+          FRAME_END: ${{ inputs.frame_end }}
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+          if [[ "$SCENE_FILE" == "demo" ]]; then
+            blender --background --python-exit-code 1 --python blender_scripts/make_test_scene.py -- \
+              --output work/demo.blend --frames "$FRAME_END"
+            echo "SCENE_PATH=work/demo.blend" >> "$GITHUB_ENV"
+          else
+            base="."; [[ -n "$SCENES_REPO" ]] && base="scenes"
+            path="$base/$SCENE_FILE"
+            [[ -f "$path" ]] || { echo "::error::scene not found: $path"; exit 1; }
+            echo "SCENE_PATH=$path" >> "$GITHUB_ENV"
+          fi
+
+      # Кэш результатов стилизации (экономит запросы к Pollinations при повторах).
+      # Только для запусков без приватного репо: кэш публичного репозитория не должен содержать приватные кадры.
+      - name: Cache proxy images
+        if: ${{ inputs.stylize && inputs.scenes_repo == '' }}
+        uses: actions/cache@v4
+        with:
+          path: pollinations_proxy/cache
+          key: pollinations-cache-${{ github.run_id }}
+          restore-keys: |
+            pollinations-cache-
+
+      # Ровно 1 worker: общий rate limit. Ключ — только из GitHub Secrets.
+      - name: Start Pollinations proxy
+        if: ${{ inputs.stylize }}
+        env:
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          PROXY_HOST: "127.0.0.1"
+          PROXY_PORT: "7860"
+          USE_GUNICORN: "true"
+          WORKERS: "1"
+          CACHE_TTL_HOURS: "24"
+          CACHE_MAX_SIZE_MB: "2048"
+        run: |
+          nohup python -m pollinations_proxy.server > proxy.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:7860/health; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error::proxy did not start"; cat proxy.log; exit 1
+
+      - name: Render scene (Blender) and stylize frames
+        env:
+          PROFILE: ${{ inputs.render_profile }}
+          PRODUCT: ${{ inputs.product }}
+          PROMPT: ${{ inputs.prompt }}
+          NEGATIVE: ${{ inputs.negative_prompt }}
+          FRAME_START: ${{ inputs.frame_start }}
+          FRAME_END: ${{ inputs.frame_end }}
+          SEED: ${{ inputs.seed }}
+          MODEL: ${{ inputs.model }}
+          STYLIZE: ${{ inputs.stylize }}
+        run: |
+          set -euo pipefail
+          args=(--scene-file "$SCENE_PATH" --profile "$PROFILE" --frame-start "$FRAME_START" --frame-end "$FRAME_END"
+                --prompt "$PROMPT" --seed "$SEED" --proxy-url http://127.0.0.1:7860 --output-dir ./output
+                --config-dir ./config)
+          [[ -n "$PRODUCT" ]] && args+=(--product "$PRODUCT")
+          [[ -n "$NEGATIVE" ]] && args+=(--negative-prompt "$NEGATIVE")
+          [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
+          [[ "$STYLIZE" != "true" ]] && args+=(--no-stylize)
+          blender --background --python-exit-code 1 --python blender_scripts/render.py -- "${args[@]}"
+
+      - name: Show proxy log
+        if: ${{ always() && inputs.stylize }}
+        run: |
+          if [[ -f proxy.log ]]; then tail -n 50 proxy.log | sed 's/Bearer [A-Za-z0-9_-]*/Bearer ***/g'; fi
+
+      - name: Assemble video (FFmpeg)
+        env:
+          FRAME_START: ${{ inputs.frame_start }}
+          FPS_IN: ${{ inputs.fps }}
+          STYLIZE: ${{ inputs.stylize }}
+        run: |
+          set -euo pipefail
+          fps="$FPS_IN"
+          if [[ "$fps" == "0" ]]; then
+            fps=$(python -c "import json;print(json.load(open('output/metadata.json'))['fps'])")
+          fi
+          dir=output/stylized; [[ "$STYLIZE" != "true" ]] && dir=output/raw
+          ffmpeg -y -framerate "$fps" -start_number "$FRAME_START" -i "$dir/frame_%04d.png" \
+            -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart output/video.mp4
+          ls -la output
+          ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of default=nw=1 output/video.mp4
+
+      - name: Push results to PRIVATE scenes repository
+        if: ${{ inputs.push_results && inputs.scenes_repo != '' }}
+        env:
+          SCENES_REF: ${{ inputs.scenes_ref }}
+          STYLIZE: ${{ inputs.stylize }}
+        run: |
+          set -euo pipefail
+          dest="results/$REQUEST_ID"
+          mkdir -p "scenes/$dest"
+          cp output/video.mp4 output/metadata.json "scenes/$dest/"
+          if [[ "$STYLIZE" == "true" ]]; then cp -r output/stylized "scenes/$dest/stylized"; else cp -r output/raw "scenes/$dest/raw"; fi
+          cd scenes
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dest"
+          git commit -m "Render results $REQUEST_ID (run ${GITHUB_RUN_ID})"
+          for attempt in 1 2 3 4; do
+            git push origin "HEAD:refs/heads/$SCENES_REF" && exit 0
+            echo "push failed (attempt $attempt), rebasing"; git pull --rebase origin "$SCENES_REF"; sleep $((attempt * 3))
+          done
+          echo "::error::could not push results"; exit 1
+
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          SCENES_REPO: ${{ inputs.scenes_repo }}
+          SCENES_REF: ${{ inputs.scenes_ref }}
+          PUSH_RESULTS: ${{ inputs.push_results }}
+          UPLOAD: ${{ inputs.upload_artifact }}
+        run: |
+          {
+            echo "### Blender AI Render \`$REQUEST_ID\`"
+            echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [[ "$PUSH_RESULTS" == "true" && -n "$SCENES_REPO" ]]; then
+              echo "- results (private): ${GITHUB_SERVER_URL}/${SCENES_REPO}/tree/${SCENES_REF}/results/${REQUEST_ID}"
+            fi
+            if [[ "$UPLOAD" == "true" ]]; then
+              echo "- artifact: \`blender-render-${REQUEST_ID}\` (в публичном репозитории доступен всем, у кого есть доступ к запуску)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        if: ${{ inputs.upload_artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-render-${{ env.REQUEST_ID }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: error

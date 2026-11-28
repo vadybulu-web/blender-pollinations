@@ -1,0 +1,9 @@
+.git
+.github
+output
+work
+tests
+coze
+**/__pycache__
+pollinations_proxy/cache
+.env
