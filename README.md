@@ -19,6 +19,8 @@ Coze «Рабочая группа»  ── POST /actions/workflows/blender-ai-
 ```
 blender-pollinations/
 ├── .github/workflows/blender-ai-render.yml   # workflow (только workflow_dispatch, без push-триггера)
+├── .github/workflows/long-scene.yml          # длинные сцены ~3 мин из клипов по 5 с (раздел 9)
+├── longscene/                                # пакет: plan | keyframes | clips | assemble (раздел 9), examples/
 ├── pollinations_proxy/
 │   ├── server.py        # Flask: /health, /stylize, /sdapi/v1/{img2img,txt2img}; кэш, rate limit
 │   ├── backend.py       # клиент реального API Pollinations: /v1/images/edits -> fallback GET /image/{prompt}?image=<url>
@@ -32,6 +34,10 @@ blender-pollinations/
 │   └── install_dream_textures.py  # ОПЦИОНАЛЬНО: установка Dream Textures (в CI не используется)
 ├── config/{render_profiles.yaml,product_config.yaml}
 ├── coze/trigger_render.py         # Code-нода Coze: запуск workflow и опрос статуса
+├── coze/longscene_control.py      # Code-нода Coze: start / status / approve / redo / assemble для длинных сцен
+├── coze/longscene_generate.py     # Code-нода Coze: ГЕНЕРАЦИЯ (ключ Pollinations остаётся в Coze), шаги по ~30 с
+├── coze/COZE_SETUP_RU.md          # как добавить обе ноды в workflow «Рабочая группа» и протестировать
+├── coze/script_to_shots_prompt.md # промпт LLM: сценарий -> shots.json
 ├── tests/                         # pytest, e2e с Blender, симуляция шагов workflow
 ├── Dockerfile, docker-compose.yml # прокси локально/на сервере (для CI не нужен)
 └── README.md
@@ -147,3 +153,102 @@ Docker (для прокси на своём сервере): `export POLLINATION
 * Цены/модели Pollinations меняются: список моделей с поддержкой edits — <https://gen.pollinations.ai/image/models>; меняйте `model` в `config/render_profiles.yaml`.
 * Видео — склейка стилизованных кадров: у каждого кадра стилизуется независимо, поэтому возможно мерцание (поможет фиксированный `seed` и более «строгий» промпт).
 * Файлы > 100 МБ в приватный репо не запушатся (лимит git); длинные ролики — отдельными кусками.
+
+## 9. Длинные сцены (~3 минуты из клипов по 5 секунд)
+
+Пакет `longscene/` + workflow `long-scene.yml` собирают сцену по сценарию: **36 кадров × 5 с = 180 с**. Оркестратор — GitHub Actions (до 6 ч), Coze остаётся тонким пультом, всё состояние лежит в `manifest.json` в приватном репозитории (можно прервать и продолжить, повторный запуск не платит за уже готовое).
+
+### 9.1 Схема и два режима генерации
+
+```
+сценарий --LLM (coze/script_to_shots_prompt.md)--> shots.json (+ refs/*.png)  -> приватный репозиторий
+plan        проверка схемы, смета (бесплатно, ключ не нужен)
+keyframes   ключевые кадры (flux.2-klein-4b: референс стиля + персонажи + предыдущий кадр)  ~0.005 pollen/шт
+   ⏸ ВОРОТА: пока вы не одобрили кадры (approve), платного видео не будет
+clips       ai_video (wan-2.2-fast, старт/конец-кадр, 5 с) — только где нужно движение героя (~1/3 кадров)
+assemble    kenburns / still — локально FFmpeg (бесплатно); жёсткие склейки (по умолчанию) или crossfade; музыка -> final/<название>.mp4
+```
+
+Состояние общее — `results/<request_id>/manifest.json` в приватном репо, поэтому режимы можно менять посреди сцены. Кто генерирует:
+
+| Режим | Кто вызывает Pollinations | Где ключ | Что делает Actions |
+|---|---|---|---|
+| **actions** (по умолчанию) | GitHub Actions (`keyframes`/`clips`/`all`, `generate=true`) | секрет репо `POLLINATIONS_API_KEY` | всё: генерация, QC, склейка |
+| **coze** | Coze-нода `coze/longscene_generate.py`, маленькими шагами (≈30 с) | **только в Coze** (поле `poll_key` ноды) | `plan` и `assemble` **без ключа** (`generate=false`): скачивает кадры/клипы по URL из manifest, рисует kenburns/still, склеивает |
+
+В режиме coze Pollinations хранит результат на `media.pollinations.ai`; в manifest пишутся только URL, id задач, статусы и стоимость. Actions скачивает файлы по публичным URL (без `Authorization`), проверяет клипы (длительность, пропорции — QC) и коммитит кадры и клипы в приватный репо (URL живут ≈30 дней, поэтому копия нужна). Клип не прошёл QC — он возвращается в Coze с новым текстом запроса («variation N»), потому что одинаковый запрос вернул бы тот же кэш.
+
+Почему так: ИИ-видео стоит денег и времени (≈0.05 pollen и минуты на клип), а наезд/отъезд/панорама по готовому кадру FFmpeg делает бесплатно. Клип с действием «привязан» к ключевым кадрам: стартовый — кадр i, конечный — кадр i+1 той же сцены (`end_frame: "next"`), поэтому склейки получаются плавными без морфинга.
+
+### 9.2 Формат `shots.json`
+
+Описан в докстринге `longscene/schema.py`; рабочий пример на 36 кадров: `longscene/examples/shots_example_3min.json` (12 `ai_video`, 20 `kenburns`, 4 `still`, 6 сцен, персонаж `mira`). Положите в приватный репо `scripts/<имя>/shots.json` и `scripts/<имя>/refs/*.png`. Для `wan-2.2-fast` длительность клипа фиксирована — 5 с, разрешение 480p.
+
+### 9.3 Что нужно настроить
+
+| Что | Где |
+|---|---|
+| Секрет `SCENES_REPO_TOKEN` | **всегда**: fine-grained PAT на `blender-scenes` с Contents: Read and write (workflow коммитит в приватный репо `results/<request_id>/`). `gh secret set SCENES_REPO_TOKEN --repo vadybulu-web/blender-pollinations` |
+| Секрет `POLLINATIONS_API_KEY` (`sk_…`) | **только режим actions** (уже задан в репо). Режиму coze не нужен; запуск с `generate=false` ключ в шаг не передаёт. Видео-модели Pollinations — только платные (paid_only): нужен ключ с балансом pollen |
+| Токены Coze | `github_token` (Actions: Read and write на `blender-pollinations`) и `scenes_token` (Contents: Read and write на `blender-scenes`); подробности и порядок — `coze/COZE_SETUP_RU.md` |
+| Ключ Pollinations в Coze | поле `poll_key` ноды LS_Generate (то же значение, что константа `KEY` в Code_1) |
+
+Токены передавайте входными параметрами Code-нод. В коде и в репозитории их нет.
+
+### 9.4 Порядок работы
+
+**Режим coze** (ключ только в Coze). Команды — в чат Coze, обрабатывает нода LS_Control/LS_Generate (установка — `coze/COZE_SETUP_RU.md`):
+
+1. LLM делает `shots.json` по `coze/script_to_shots_prompt.md`; файлы и `refs/*.png` коммитятся в приватный репо.
+2. `[LONGSCENE start mira-1 scripts/mira/shots.json]` — Actions `plan`: проверка и смета бесплатно, создаёт manifest.
+3. `[LONGSCENE generate mira-1]` — повторять, пока в ответе «Нужен ещё вызов: ДА»: ключевые кадры по ≤3 за вызов. В конце — «ожидает одобрения».
+4. `[LONGSCENE status mira-1]` — превью ключевых кадров (ссылки). Не понравились — `[LONGSCENE redo mira-1 s05,s09]` и снова `generate` (новый seed: иначе кэш вернул бы тот же кадр). Понравились — `[LONGSCENE approve mira-1]` (пишет gate=approved в manifest).
+5. `[LONGSCENE generate mira-1]` — повторять: отправка ≤4 видео-задач за вызов, опрос, URL готовых клипов в manifest; `budget_cap` защищает от лишних трат.
+6. `[LONGSCENE assemble mira-1]` — Actions `assemble` **без ключа**; затем `[LONGSCENE status mira-1]` — ссылка на итог в приватном репо. Упавшие клипы: `generate retry_failed=true` либо `assemble` с `allow_fallback=true`.
+
+**Режим actions** (ключ — секрет репо): `action=start` (stage `all`: ключевые кадры и стоп у ворот) → `status` → `redo`/`approve` (stage `all` с approve: клипы и склейка) → `status`. Параметр `mode=actions` — по умолчанию.
+
+Ручной запуск локально:
+
+```bash
+pip install -r longscene/requirements.txt
+export POLLINATIONS_API_KEY=sk_...               # только в своей оболочке
+python -m longscene plan --manifest work/mira/manifest.json --shots scripts/mira/shots.json   # смета, без ключа и без трат
+python -m longscene keyframes --manifest work/mira/manifest.json
+python -m longscene all --manifest work/mira/manifest.json --approve --max-parallel 4
+```
+
+Коды выхода CLI: 0 — готово или остановка у ворот, 2 — ошибка плана/параметров, 3 — часть кадров не удалась (`flagged`/`failed`), 4 — ключ отвергнут или бюджет исчерпан (401/402).
+
+### 9.5 Стоимость
+
+Оценка печатается до любых трат (`plan`). Для примера на 36 кадров (цены по умолчанию: wan-2.2-fast 0.01 pollen/с, flux.2-klein-4b 0.005/картинка; 1 pollen ≈ $1; при наличии ключа цены берутся из живого прайса):
+
+| | pollen |
+|---|---|
+| ключевые кадры 36 × 0.005 | 0.180 |
+| ИИ-видео 12 клипов × 5 с | 0.600 |
+| **база** | **0.780** |
+| с допущением повторов (клипы 25%, ключевые 30%) | ≈0.98 |
+| худший случай (клипы ×3) | ≈2.03 |
+
+Допущения о повторах — оценка, не измерение. Реальный расход смотрите в биллинге Pollinations; `cost_spent` в manifest — расчёт по тарифу.
+
+### 9.6 Приватность и ограничения
+
+* Репозиторий кода публичный: **логи и inputs запуска видны всем** (`request_id`, пути, `scenes_repo`). Промпты в логи не печатаются, но не кладите секреты в имена файлов/`request_id`. `upload_artifact` по умолчанию `false` — готовое видео остаётся только в приватном репо (`results/<request_id>/final/`).
+* Ключевые кадры и клипы лежат на `media.pollinations.ai` (нужно для превью, референсов и передачи из Coze в Actions). Ссылки публичны по неугадываемому адресу, срок хранения ≈30 дней. Не используйте это для конфиденциальных материалов.
+* Размер: клип 5 с (480p) ≈ 0.3–1 МБ; сырые ИИ-клипы коммитятся для возобновления, `norm/` — нет. Лимит файла git — 100 МБ; итоговый 3-минутный ролик ≈ 10–20 МБ.
+* Лимиты: Pollinations 429/503 обрабатываются с учётом `Retry-After`; на ключ — несколько параллельных задач (`max_parallel`, по умолчанию 4).
+* Не проверено на живом API (нужен ключ): реальные размер/fps/длительность выхода `wan-2.2-fast`, поведение при параллелизме 4, учёт стоимости сбойных задач, реальное время генерации. Перед большой сценой — **пилот на 3 клипа** (`--max-parallel 2`, 3 кадра `ai_video`): проверить QC, размеры и цену.
+
+* Режим coze — дополнительно не проверено вживую: поле `result_url` в статусе задачи (в документации Pollinations оно есть; если URL окажется не публичным, нода сама скачает результат ключом и выложит на `media.pollinations.ai`), доступность `media.pollinations.ai/upload` с этим ключом, лимиты и таймаут Code-ноды Coze (скрипт рассчитан на 60 с и умеет работать без `requests`), исходящий доступ из песочницы Coze к `api.github.com` и `gen.pollinations.ai`.
+* Не запускайте одновременно `generate` (Coze) и стадии Actions для одной сцены: оба пишут manifest. Запись из Coze идёт с проверкой `sha` и повтором при конфликте, но Actions коммитит файлом целиком (`concurrency` защищает только от двух запусков Actions).
+
+### 9.7 Проверки
+
+```bash
+python -m pytest -q tests/test_longscene.py tests/test_longscene_workflow.py tests/test_longscene_control.py tests/test_longscene_generate.py tests/test_longscene_keyless.py
+python tests/e2e_longscene.py     # 36 кадров, оба режима (actions и coze), шаги workflow, настоящий ffmpeg, фейковые Pollinations/GitHub, итог 180.0 с
+actionlint .github/workflows/long-scene.yml
+```

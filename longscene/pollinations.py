@@ -49,6 +49,29 @@ class JobGone(PollinationsError):
     """Задача неизвестна/истекла (404) — её надо отправить заново."""
 
 
+def fetch_public(url: str, retries: int = 3, timeout: float = 90.0, sleep: Callable[[float], None] = time.sleep) -> bytes:
+    """Скачивание по ПУБЛИЧНОМУ URL (media.pollinations.ai и т.п.) БЕЗ ключа и без заголовка Authorization.
+    Допускается только https (http — только для localhost, нужно тестам)."""
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost")):
+        raise PollinationsError(f"download: недопустимый URL (нужен https): {url[:60]}")
+    last = ""
+    for attempt in range(retries + 1):
+        try:
+            resp = requests.get(url, timeout=timeout)
+        except requests.RequestException as exc:
+            last = f"network error: {type(exc).__name__}"
+        else:
+            if resp.status_code == 200 and resp.content:
+                return resp.content
+            last = f"HTTP {resp.status_code}"
+            if resp.status_code in (400, 401, 403, 404, 410):
+                break  # повторять бессмысленно (URL истёк/недоступен)
+        sleep(min(20.0, 2.0 ** attempt))
+    raise PollinationsError(f"download {u.scheme}://{u.netloc}{u.path[:40]}: {last}")
+
+
 def trim_prompt(text: str, limit: int = MAX_PROMPT_CHARS) -> str:
     text = " ".join(str(text).split())
     if len(text) <= limit:

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import media
 from .manifest import Manifest, sync_plan
-from .pollinations import Client, JobFailed, JobGone, PollinationsError
+from .pollinations import Client, JobFailed, JobGone, PollinationsError, fetch_public
 from .schema import PlanError, load_plan, validate_plan
 from .util import atomic_write_bytes, now_iso
 
@@ -106,6 +106,9 @@ def apply_redo(manifest: Manifest, ids: Sequence[str]) -> List[str]:
             shot["keyframe_status"] = "pending"
             shot["attempts"]["keyframe"] = 0
             shot["attempts"]["end_keyframe"] = 0
+            shot["attempts"]["kf_fail"] = shot["attempts"]["kf_end_fail"] = 0
+            # новый seed: иначе тот же seed+запрос вернул бы тот же кэшированный кадр, и «переделка» ничего бы не меняла
+            shot["attempts"]["kf_variation"] = int(shot["attempts"].get("kf_variation", 0)) + 1
             shot["cost"]["keyframe"] = 0.0
             affected = [idx] + ([idx - 1] if idx > 0 and manifest.shots[idx - 1]["end_frame"] == "next" else [])
             for j in affected:
@@ -176,6 +179,7 @@ def stage_keyframes(m: Manifest, client: Client, prices: Any, max_parallel: int 
     st = m.settings
     width, height = st["width"], st["height"]
     os.makedirs(m.path_of("keyframes"), exist_ok=True)
+    materialize_keyframes(m)  # кадры, уже сгенерированные снаружи (Coze), не создаём заново — берём по URL
     abort = threading.Event()
     generated = [0]
     errors: List[str] = []
@@ -216,6 +220,8 @@ def stage_keyframes(m: Manifest, client: Client, prices: Any, max_parallel: int 
                 prompt = _build_keyframe_prompt(m, shot, kind)
                 seed = shot.get("seed")
                 seed = st.get("seed") if seed is None else seed
+                if seed is not None:
+                    seed = int(seed) + int(shot["attempts"].get("kf_variation", 0)) * 100
                 if seed is not None and attempt > 1:
                     seed = int(seed) + attempt - 1  # другой seed на повторе (модель клейна seed поддерживает по документации)
                 data = client.generate_image(prompt, st["keyframe_model"], (width, height), seed, refs)
@@ -291,6 +297,119 @@ def stage_keyframes(m: Manifest, client: Client, prices: Any, max_parallel: int 
     return result
 
 
+# ---------------------------------------------------------------------------- materialize (без ключа Pollinations)
+def _clip_ok(m: Manifest, shot: Dict[str, Any]) -> bool:
+    rel = shot["files"].get("clip")
+    return shot["clip_status"] == "done" and bool(rel) and os.path.isfile(m.path_of(rel))
+
+
+def materialize_keyframes(m: Manifest, ids: Optional[Sequence[str]] = None, fetch: Any = None) -> Dict[str, List[str]]:
+    """Скачивает по URL из manifest ключевые кадры, которые сгенерированы снаружи (Coze) и ещё не лежат файлом.
+    Ключ Pollinations не нужен: URL публичные (media.pollinations.ai). ids=None — все кадры."""
+    fetch = fetch or fetch_public
+    st = m.settings
+    got: List[str] = []
+    errors: List[str] = []
+    for shot in m.shots:
+        if ids is not None and shot["id"] not in ids:
+            continue
+        for kind, key in (("start", "keyframe"), ("end", "end_keyframe")):
+            url = shot["urls"].get(key)
+            rel = _kf_rel(shot["id"], kind)
+            have = os.path.isfile(m.path_of(rel)) and shot["files"].get(key) == rel
+            if have or not url:
+                continue
+            if kind == "start" and shot["keyframe_status"] != "done":
+                continue
+            try:
+                os.makedirs(m.path_of("keyframes"), exist_ok=True)
+                tmp = m.path_of(rel) + ".raw"
+                atomic_write_bytes(tmp, fetch(url))
+                media.to_png(tmp, m.path_of(rel), st["width"], st["height"])
+                os.unlink(tmp)
+                m.update(shot["id"], files={key: rel})
+                got.append(shot["id"] + ("" if kind == "start" else "_end"))
+            except (PollinationsError, media.MediaError) as exc:
+                errors.append(f"[{shot['id']}] скачивание ключевого кадра ({kind}): {exc}")
+    return {"fetched": got, "errors": errors}
+
+
+def materialize_clips(m: Manifest, fetch: Any = None) -> Dict[str, List[str]]:
+    """Клипы со статусом generated (URL в manifest) -> скачать, QC, нормализация -> done. Не провал QC -> новый вариант."""
+    fetch = fetch or fetch_public
+    st = m.settings
+    width, height, fps = st["width"], st["height"], st["fps"]
+    got: List[str] = []
+    errors: List[str] = []
+    for shot in m.shots:
+        if shot["mode"] != "ai_video":
+            continue
+        url = shot["urls"].get("clip")
+        needs = shot["clip_status"] == "generated" or (shot["clip_status"] == "done" and not _clip_ok(m, shot))
+        if not (needs and url):
+            continue
+        sid = shot["id"]
+        raw_rel, rel = f"clips/{sid}_raw.mp4", f"clips/{sid}.mp4"
+        try:
+            os.makedirs(m.path_of("clips"), exist_ok=True)
+            atomic_write_bytes(m.path_of(raw_rel), fetch(url))
+            ok, reason, info = media.qc_clip(m.path_of(raw_rel), shot["duration"], width, height)
+            if ok:
+                media.normalize_clip(m.path_of(raw_rel), m.path_of(rel), shot["duration"], width, height, fps)
+                m.update(sid, clip_status="done", job_id=None, files={"clip": rel, "raw": raw_rel}, error=None,
+                         qc={"ok": True, "source": {k: info.get(k) for k in ("width", "height", "duration", "fps")}})
+                got.append(sid)
+            else:
+                variation = int(shot["attempts"].get("variation", 0)) + 1
+                exhausted = variation >= MAX_ATTEMPTS
+                shot["urls"].pop("clip", None)
+                m.update(sid, clip_status="flagged" if exhausted else "pending", job_id=None, error=f"QC: {reason}",
+                         qc={"ok": False, "reason": reason}, attempts={"variation": variation})
+                errors.append(f"[{sid}] QC: {reason}")
+        except (PollinationsError, media.MediaError) as exc:
+            errors.append(f"[{sid}] скачивание/обработка клипа: {exc}")  # остаётся generated — повторим в следующий раз
+    return {"fetched": got, "errors": errors}
+
+
+def render_locals(m: Manifest, workers: int = 2) -> Dict[str, List[str]]:
+    """kenburns/still -> клипы локальным ffmpeg по файлам ключевых кадров (бесплатно, ключ не нужен)."""
+    done: List[str] = []
+    errors: List[str] = []
+    todo = [s for s in m.shots if s["mode"] != "ai_video" and not _clip_ok(m, s)]
+    lock = threading.Lock()
+
+    def one(shot: Dict[str, Any]) -> None:
+        kf = shot["files"].get("keyframe")
+        if not kf or not os.path.isfile(m.path_of(kf)):
+            with lock:
+                errors.append(f"[{shot['id']}] нет ключевого кадра (статус {shot['keyframe_status']})")
+            return
+        try:
+            _render_local(m, shot)
+            with lock:
+                done.append(shot["id"])
+        except (media.MediaError, KeyError) as exc:
+            m.update(shot["id"], clip_status="failed", error=f"{shot['mode']}: {exc}")
+            with lock:
+                errors.append(f"[{shot['id']}] {exc}")
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        list(pool.map(one, todo))
+    return {"rendered": done, "errors": errors}
+
+
+def stage_prepare(m: Manifest, allow_fallback: bool = False, fetch: Any = None) -> Dict[str, Any]:
+    """Всё, что нужно для сборки и не требует ключа: скачать кадры/клипы из manifest, отрисовать kenburns/still."""
+    if not media.have_ffmpeg():
+        raise StageError("ffmpeg/ffprobe не найдены в PATH")
+    clips = materialize_clips(m, fetch)
+    need = [s["id"] for s in m.shots if not _clip_ok(m, s) and (s["mode"] != "ai_video" or allow_fallback)]
+    kfs = materialize_keyframes(m, need, fetch)
+    loc = render_locals(m)
+    return {"clips_fetched": clips["fetched"], "keyframes_fetched": kfs["fetched"], "rendered": loc["rendered"],
+            "errors": clips["errors"] + kfs["errors"] + loc["errors"]}
+
+
 # ---------------------------------------------------------------------------- clips
 def _ensure_url(m: Manifest, client: Client, sid: str, key: str) -> str:
     shot = m.shot(sid)
@@ -338,6 +457,8 @@ def stage_clips(m: Manifest, client: Client, prices: Any, max_parallel: int = 4,
         if not approve:
             raise GateError("ключевые кадры не одобрены: посмотрите keyframes/ и запустите с approve=true "
                             "(или --approve)")
+    materialize_keyframes(m)
+    materialize_clips(m)  # клипы, готовые снаружи (generated), превращаем в done без повторной оплаты
     needed = [s["id"] for s in m.shots if s["keyframe_status"] != "done" or not s["files"].get("keyframe")]
     needed += [s["id"] + "_end" for s in m.shots if s["mode"] == "ai_video" and s["end_frame"] == "own" and not s["files"].get("end_keyframe")]
     if needed:
@@ -370,7 +491,7 @@ def stage_clips(m: Manifest, client: Client, prices: Any, max_parallel: int = 4,
         sid = shot["id"]
         idx = m.index_of(sid)
         prompt_base = shot["prompt"]
-        qc_failures = 0
+        qc_failures = int(shot["attempts"].get("variation", 0))
         last_error: Optional[str] = None
         last_kind = "failed"
         for _ in range(MAX_ATTEMPTS):
@@ -415,7 +536,8 @@ def stage_clips(m: Manifest, client: Client, prices: Any, max_parallel: int = 4,
                     return
                 qc_failures += 1
                 last_error, last_kind = f"QC: {reason}", "flagged"
-                m.update(sid, clip_status="pending", job_id=None, error=last_error, qc={"ok": False, "reason": reason}, cost={"clip": total})
+                m.update(sid, clip_status="pending", job_id=None, error=last_error, qc={"ok": False, "reason": reason}, cost={"clip": total},
+                         attempts={"variation": qc_failures})
                 log.warning("[%s] %s", sid, last_error)
             except JobFailed as exc:
                 last_error, last_kind = str(exc), "failed"
@@ -458,9 +580,13 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")[:48] or "scene"
 
 
-def stage_assemble(m: Manifest, audios: Sequence[str] = (), audio_volume: float = 0.8, allow_fallback: bool = False) -> Dict[str, Any]:
+def stage_assemble(m: Manifest, audios: Sequence[str] = (), audio_volume: float = 0.8, allow_fallback: bool = False,
+                   fetch: Any = None) -> Dict[str, Any]:
     if not media.have_ffmpeg():
         raise StageError("ffmpeg/ffprobe не найдены в PATH")
+    prep = stage_prepare(m, allow_fallback, fetch)  # без ключа: скачать по URL из manifest, отрисовать kenburns/still
+    for e in prep["errors"]:
+        log.warning("prepare: %s", e)
     st = m.settings
     width, height, fps = st["width"], st["height"], st["fps"]
     clips: List[str] = []

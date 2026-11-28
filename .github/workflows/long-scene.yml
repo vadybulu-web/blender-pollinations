@@ -1,0 +1,262 @@
+name: Long Scene
+
+# Длинная сцена (~3 мин) из коротких клипов: keyframes -> (ворота одобрения) -> clips -> assemble.
+# Два режима генерации (состояние общее — manifest.json в приватном репо):
+#   1) в Actions: секрет POLLINATIONS_API_KEY, generate=true — стадии keyframes/clips/all генерируют сами;
+#   2) в Coze (coze/longscene_generate.py, ключ остаётся в Coze): Actions делает plan и assemble БЕЗ ключа —
+#      скачивает кадры и клипы по URL из manifest, рисует kenburns/still, склеивает (generate=false гарантирует, что ключ не используется).
+# Запуск ТОЛЬКО вручную / через GitHub REST API (так его вызывает «Рабочая группа» в Coze, coze/longscene_control.py):
+#   POST /repos/{owner}/{repo}/actions/workflows/long-scene.yml/dispatches
+# Состояние (manifest.json), ключевые кадры, клипы и итог коммитятся в ПРИВАТНЫЙ репозиторий: results/<request_id>/.
+
+run-name: "LongScene ${{ inputs.request_id }} [${{ inputs.stage }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "ID сцены/запроса (A-Za-z0-9._-, до 64). Один request_id = один manifest; повторный запуск продолжает с места остановки"
+        required: true
+        type: string
+      scenes_repo:
+        description: "Приватный репозиторий owner/blender-scenes: из него читается shots.json, в него пишутся результаты"
+        required: true
+        type: string
+      scenes_ref:
+        description: "Ветка приватного репозитория"
+        required: false
+        default: "main"
+        type: string
+      shots_path:
+        description: "Путь к shots.json внутри приватного репозитория (пусто = взять уже существующий manifest в results/<request_id>/)"
+        required: false
+        default: ""
+        type: string
+      stage:
+        description: "plan = проверка и смета (без ключа и трат); keyframes = ключевые кадры и стоп у ворот; clips; assemble; all"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - keyframes
+          - clips
+          - assemble
+          - all
+      approve:
+        description: "Одобрить ключевые кадры и разрешить траты на видео (без этого clips/all останавливаются у ворот)"
+        required: false
+        default: false
+        type: boolean
+      generate:
+        description: "Разрешить генерацию Pollinations в Actions (нужен секрет POLLINATIONS_API_KEY). false = ключ в запуск не передаётся: только plan и assemble по URL из manifest (генерация идёт в Coze, coze/longscene_generate.py)"
+        required: false
+        default: true
+        type: boolean
+      redo_shots:
+        description: "id кадров через запятую, чьи ключевые кадры отклонены и должны быть сделаны заново (s05,s09)"
+        required: false
+        default: ""
+        type: string
+      max_parallel:
+        description: "Сколько видео-задач Pollinations одновременно (1-8)"
+        required: false
+        default: 4
+        type: number
+      audio_path:
+        description: "Путь к аудиофайлу в приватном репозитории для assemble (пусто = без звука)"
+        required: false
+        default: ""
+        type: string
+      allow_fallback:
+        description: "assemble: заменить недоступный ИИ-клип Ken Burns по его ключевому кадру"
+        required: false
+        default: false
+        type: boolean
+      upload_artifact:
+        description: "Приложить итоговое видео и manifest артефактом запуска (в публичном репозитории доступен всем с доступом к запуску!)"
+        required: false
+        default: false
+        type: boolean
+      push_results:
+        description: "Закоммитить manifest, ключевые кадры, клипы и результат в приватный репозиторий"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-scene-${{ inputs.request_id }}
+  cancel-in-progress: false   # два запуска одной сцены не должны писать manifest одновременно
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  long-scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350        # лимит GitHub — 360 мин; сама стадия останавливается мягко через 300 мин (--max-minutes)
+    steps:
+      - name: Checkout code repository
+        uses: actions/checkout@v4
+
+      # Все входные значения идут через env, а не подставляются в текст shell (защита от инъекций).
+      - name: Validate inputs
+        env:
+          REQUEST_ID_IN: ${{ inputs.request_id }}
+          SCENES_REPO: ${{ inputs.scenes_repo }}
+          SCENES_REF: ${{ inputs.scenes_ref }}
+          SHOTS_PATH: ${{ inputs.shots_path }}
+          STAGE: ${{ inputs.stage }}
+          GENERATE: ${{ inputs.generate }}
+          REDO_SHOTS: ${{ inputs.redo_shots }}
+          MAX_PARALLEL_IN: ${{ inputs.max_parallel }}
+          AUDIO_PATH: ${{ inputs.audio_path }}
+          HAS_SCENES_TOKEN: ${{ secrets.SCENES_REPO_TOKEN != '' }}
+          HAS_POLL_KEY: ${{ secrets.POLLINATIONS_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID_IN" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "::error::request_id must match [A-Za-z0-9._-]{1,64}"; exit 1; }
+          [[ "$SCENES_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::scenes_repo must be owner/name"; exit 1; }
+          [[ "$SCENES_REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "::error::scenes_ref has unsupported characters"; exit 1; }
+          [[ "$HAS_SCENES_TOKEN" == "true" ]] || { echo "::error::secret SCENES_REPO_TOKEN is not set"; exit 1; }
+          if [[ -n "$SHOTS_PATH" ]]; then
+            if [[ "$SHOTS_PATH" == /* || "$SHOTS_PATH" == *..* || "$SHOTS_PATH" != *.json || ! "$SHOTS_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::shots_path must be a relative path to a .json file (no '..')"; exit 1
+            fi
+          fi
+          if [[ -n "$AUDIO_PATH" ]]; then
+            if [[ "$AUDIO_PATH" == /* || "$AUDIO_PATH" == *..* || ! "$AUDIO_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::audio_path must be a relative path (no '..')"; exit 1
+            fi
+          fi
+          [[ "$REDO_SHOTS" =~ ^[A-Za-z0-9_,-]*$ ]] || { echo "::error::redo_shots: only [A-Za-z0-9_,-]"; exit 1; }
+          [[ "$MAX_PARALLEL_IN" =~ ^[0-9]+$ ]] && (( MAX_PARALLEL_IN >= 1 && MAX_PARALLEL_IN <= 8 )) || { echo "::error::max_parallel must be 1..8"; exit 1; }
+          case "$STAGE" in
+            keyframes|clips)
+              [[ "$GENERATE" == "true" ]] || { echo "::error::generate=false: stage $STAGE generates in Actions (use the Coze generator, or set generate=true)"; exit 1; }
+              [[ "$HAS_POLL_KEY" == "true" ]] || { echo "::error::secret POLLINATIONS_API_KEY is not set (required for stage $STAGE; or generate in Coze)"; exit 1; } ;;
+            all)
+              if [[ "$GENERATE" != "true" || "$HAS_POLL_KEY" != "true" ]]; then
+                echo "::notice::stage all without key/generate: generation is skipped, assembling from manifest URLs"
+              fi ;;
+          esac
+          {
+            echo "REQUEST_ID=$REQUEST_ID_IN"
+            echo "MAX_PARALLEL=$MAX_PARALLEL_IN"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout PRIVATE scenes repository
+        id: scenes
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.scenes_repo }}
+          ref: ${{ inputs.scenes_ref }}
+          token: ${{ secrets.SCENES_REPO_TOKEN }}
+          path: scenes
+          persist-credentials: ${{ inputs.push_results }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: longscene/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pip install -r longscene/requirements.txt
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Run stage
+        id: run
+        env:
+          POLLINATIONS_API_KEY: ${{ inputs.generate && secrets.POLLINATIONS_API_KEY || '' }}
+          STAGE: ${{ inputs.stage }}
+          APPROVE: ${{ inputs.approve }}
+          REDO_SHOTS: ${{ inputs.redo_shots }}
+          SHOTS_PATH: ${{ inputs.shots_path }}
+          AUDIO_PATH: ${{ inputs.audio_path }}
+          ALLOW_FALLBACK: ${{ inputs.allow_fallback }}
+        run: |
+          set -euo pipefail
+          workdir="scenes/results/$REQUEST_ID"
+          mkdir -p "$workdir"
+          args=(--manifest "$workdir/manifest.json" --request-id "$REQUEST_ID" --max-parallel "$MAX_PARALLEL" --max-minutes 300)
+          if [[ -n "$SHOTS_PATH" ]]; then
+            [[ -f "scenes/$SHOTS_PATH" ]] || { echo "::error::shots file not found in scenes repo: $SHOTS_PATH"; exit 1; }
+            args+=(--shots "scenes/$SHOTS_PATH")
+          elif [[ ! -f "$workdir/manifest.json" ]]; then
+            echo "::error::no manifest yet: pass shots_path"; exit 1
+          fi
+          [[ "$APPROVE" == "true" ]] && args+=(--approve)
+          [[ "$ALLOW_FALLBACK" == "true" ]] && args+=(--allow-fallback)
+          [[ -n "$REDO_SHOTS" ]] && args+=(--redo "$REDO_SHOTS")
+          if [[ -n "$AUDIO_PATH" ]]; then
+            [[ -f "scenes/$AUDIO_PATH" ]] || { echo "::error::audio file not found: $AUDIO_PATH"; exit 1; }
+            args+=(--audio "scenes/$AUDIO_PATH")
+          fi
+          python -m longscene "$STAGE" "${args[@]}"
+
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          SCENES_REPO: ${{ inputs.scenes_repo }}
+          SCENES_REF: ${{ inputs.scenes_ref }}
+          PUSH_RESULTS: ${{ inputs.push_results }}
+        run: |
+          manifest="scenes/results/$REQUEST_ID/manifest.json"
+          {
+            echo "### Long Scene \`$REQUEST_ID\`"
+            echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [[ "$PUSH_RESULTS" == "true" ]]; then
+              echo "- results (private): ${GITHUB_SERVER_URL}/${SCENES_REPO}/tree/${SCENES_REF}/results/${REQUEST_ID}"
+            fi
+            if [[ -f "$manifest" ]]; then
+              echo '```json'
+              python -m longscene summary --manifest "$manifest" || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Коммитим даже если стадия упала или остановлена по дедлайну: manifest хранит job_id и статусы для продолжения.
+      - name: Commit results to PRIVATE repo
+        if: ${{ always() && inputs.push_results && steps.scenes.outcome == 'success' }}
+        env:
+          SCENES_REF: ${{ inputs.scenes_ref }}
+        run: |
+          set -euo pipefail
+          cd scenes
+          [[ -d "results/$REQUEST_ID" ]] || { echo "nothing to commit"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "results/$REQUEST_ID"
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git diff --cached --name-only -z | while IFS= read -r -d '' f; do
+            sz=$(wc -c < "$f")
+            if [ "$sz" -gt 94371840 ]; then echo "::warning::file $f is over 90 MB (GitHub limit 100 MB)"; fi
+          done
+          git commit -m "LongScene $REQUEST_ID (run ${GITHUB_RUN_ID})"
+          for attempt in 1 2 3 4; do
+            git push origin "HEAD:refs/heads/$SCENES_REF" && exit 0
+            echo "push failed (attempt $attempt), rebasing"; git pull --rebase origin "$SCENES_REF"; sleep $((attempt * 3))
+          done
+          echo "::error::could not push results"; exit 1
+
+      - name: Upload artifact
+        if: ${{ always() && inputs.upload_artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-scene-${{ inputs.request_id }}
+          path: |
+            scenes/results/${{ inputs.request_id }}/final/
+            scenes/results/${{ inputs.request_id }}/manifest.json
+          retention-days: 7
+          if-no-files-found: warn

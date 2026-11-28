@@ -93,6 +93,9 @@ class FakePollinations:
         self.expire_jobs_once = False          # первый опрос любого job -> 404
         self.fatal_401 = False
         self.image_failures = 0                # столько запросов картинок подряд -> 502
+        self.result_url_mode = "media"         # статус успешной задачи: "media" (result_url публичный) | "api" (URL API, нужен ключ) | "keyed" (url с key=) | "none"
+        self.image_link_header = False         # ответ картинок с Link: <media-url>; rel="enclosure"
+        self.video_failures = 0                # столько ближайших отправок видео -> 502
         self._failed_once: set = set()
         self.port = 0
         self.httpd: Optional[ThreadingHTTPServer] = None
@@ -159,7 +162,7 @@ class FakePollinations:
                 path = e["path"]
                 if path.startswith("/media/"):
                     data = outer.media.get(path.rsplit("/", 1)[1])
-                    return self._send(200, data, "image/png") if data else self._json(404, {})
+                    return self._send(200, data, "video/mp4" if data[4:8] == b"ftyp" else "image/png") if data else self._json(404, {})
                 if path.startswith("/video/"):
                     return self._video(e)
                 if path.startswith("/v1/jobs/"):
@@ -203,7 +206,12 @@ class FakePollinations:
                     prompt = payload.get("prompt", "")
                 w, h = outer.image_size
                 png = make_png(w, h, prompt)
-                self._json(200, {"data": [{"b64_json": base64.b64encode(png).decode()}]})
+                hdrs = None
+                if outer.image_link_header:
+                    mid = hashlib.sha1(png).hexdigest()[:16]
+                    outer.media[mid] = png
+                    hdrs = {"Link": f'<{outer.base}/media/{mid}>; rel="enclosure"'}
+                self._json(200, {"data": [{"b64_json": base64.b64encode(png).decode()}]}, headers=hdrs)
 
             def _video(self, e: Dict[str, Any]):
                 prompt = unquote(e["path"][len("/video/"):])
@@ -223,6 +231,10 @@ class FakePollinations:
                     if job is None or (job["fail"] and not fail and job["state"] == "failed"):
                         job = {"id": jid, "prompt": prompt, "query": q, "polls": 0, "fail": fail, "short": short, "state": "pending"}
                         outer.jobs[jid] = job
+                with outer.lock:
+                    if outer.video_failures > 0:
+                        outer.video_failures -= 1
+                        return self._json(502, {"error": "upstream"})
                 if e["prefer"] and "respond-async" in e["prefer"]:
                     return self._json(202, {"id": jid, "status": "pending", "status_url": f"/v1/jobs/{jid}"}, headers={"Retry-After": "0"})
                 return self._send(200, outer._video_bytes(job), "video/mp4")
@@ -246,6 +258,15 @@ class FakePollinations:
                     if job["polls"] >= outer.polls_needed:
                         job["state"] = "failed" if job["fail"] else "succeeded"
                 body: Dict[str, Any] = {"id": jid, "status": job["state"]}
+                if job["state"] == "succeeded":
+                    if outer.result_url_mode == "media":
+                        mid = jid[:16]
+                        outer.media[mid] = outer._video_bytes(job)
+                        body["result_url"] = f"{outer.base}/media/{mid}"
+                    elif outer.result_url_mode == "api":
+                        body["result_url"] = f"{outer.base}/v1/jobs/{jid}/result"
+                    elif outer.result_url_mode == "keyed":
+                        body["result_url"] = f"{outer.base}/media/{jid[:16]}?key={API_KEY}"
                 if job["state"] == "failed":
                     body["error"] = {"message": "provider error (fake)"}
                 self._json(200, body)

@@ -6,7 +6,11 @@
 
 Поля кадра (кроме полей плана): status, keyframe_status, clip_status, attempts{keyframe,end_keyframe,clip},
 job_id, urls{keyframe,end_keyframe,clip}, files{keyframe,end_keyframe,clip,raw}, cost{keyframe,clip}, error, qc.
-status кадра: pending -> keyframe_done -> done | flagged (не прошёл QC после повторов) | failed.
+status кадра: pending -> keyframe_done -> generated (клип сгенерирован Coze-генератором, ждёт скачивания в Actions)
+-> done | flagged (не прошёл QC после повторов) | failed.
+Поля, которые пишет Coze-генератор (coze/longscene_generate.py): urls{keyframe,end_keyframe,clip}, keyframe_status, clip_status
+(submitted/generated), job_id, cost, attempts{keyframe,end_keyframe,clip,variation}, error. Файлов (files) он не создаёт:
+их скачивает Actions по URL (stages.materialize_*), поэтому ключ Pollinations Actions не нужен.
 """
 
 from __future__ import annotations
@@ -101,6 +105,8 @@ class Manifest:
             return "done"
         if clip == "flagged":
             return "flagged"
+        if clip == "generated":  # клип сгенерирован снаружи (Coze), URL в manifest, файл ещё не скачан
+            return "generated"
         if kf == "failed" or clip == "failed":
             return "failed"
         if kf == "done":

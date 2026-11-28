@@ -109,13 +109,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("ВНИМАНИЕ: нет файлов референсов:", ", ".join(report["missing_refs"]))
             return 0
 
-        if args.command in ("keyframes", "clips", "all") and not client.api_key:
-            print("ошибка: не задан POLLINATIONS_API_KEY (ключ берётся только из окружения)", file=sys.stderr)
+        generate = bool(client.api_key)
+        if args.command in ("keyframes", "clips") and not generate:
+            print("ошибка: не задан POLLINATIONS_API_KEY — генерация в Actions отключена. Генерируйте в Coze "
+                  "(coze/longscene_generate.py), здесь выполняются plan и assemble (без ключа).", file=sys.stderr)
             return 4
-        if args.command in ("keyframes", "clips", "all"):
+        if args.command == "all" and not generate:
+            print("ключа Pollinations нет: генерация пропущена, выполняю сборку по URL из manifest (скачивание, kenburns/still, склейка)")
+        if args.command in ("keyframes", "clips", "all") and generate:
             _print_plan(m, report, warnings, prices, args)
         rc = 0
-        if args.command in ("keyframes", "all"):
+        if args.command in ("keyframes", "all") and generate:
             res = stage_keyframes(m, client, prices, max_parallel=max(1, min(args.max_parallel, 6)), approve=args.approve, deadline=deadline)
             print(f"keyframes: создано {res['generated']}, не готово {len(res['missing'])}, ворота: {res['gate']}")
             for e in res["errors"]:
@@ -127,7 +131,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                       "(--approve); отклонённые перегенерируйте через redo_shots / --redo id1,id2.")
                 if args.command == "all":
                     return 0
-        if args.command in ("clips", "all"):
+        if args.command in ("clips", "all") and generate:
             res = stage_clips(m, client, prices, max_parallel=max(1, args.max_parallel), approve=args.approve, deadline=deadline,
                               job_timeout=args.job_timeout)
             print(f"clips: не готово {len(res['not_done'])} из {len(m.shots)}")
